@@ -28,14 +28,17 @@ def max_clique(n, adj):
     A = newadj
     full = (1 << n) - 1
 
-    # Greedy initial clique for a tighter lower bound.
+    # The complement of an empty graph has no edges: a single vertex is a
+    # largest clique, i.e. the whole vertex set is independent.
+    if not any(A):
+        return 1 if n else 0
+
+    # Greedy initial clique: repeatedly take the candidate with the most
+    # neighbours still available, giving a tighter lower bound for pruning.
     best = 0
     P = full
     while P:
-        b = P & -P
-        v = b.bit_length() - 1
-        # pick the candidate with most neighbours inside P
-        bestv, bestc = v, -1
+        bestv, bestc = -1, -1
         x = P
         while x:
             bb = x & -x
@@ -43,11 +46,13 @@ def max_clique(n, adj):
             c = (A[u] & P).bit_count()
             if c > bestc:
                 bestc, bestv = c, u
+                if c == P.bit_count() - 1:
+                    break
             x ^= bb
         best += 1
         P &= A[bestv]
-
-    path = []
+    if best == n:
+        return best
 
     def expand(P, size):
         nonlocal best
@@ -102,11 +107,15 @@ def main():
             v = int(next(it))
             g[u] |= 1 << v
             g[v] |= 1 << u
+        # A graph with no edge lines needs no vertex in its cover, and the
+        # bitmask adjacency already collapses repeated edges.
+        if not m:
+            out.append("0")
+            continue
         full = (1 << n) - 1
         h = [full ^ (1 << v) ^ g[v] for v in range(n)]
         # alpha(G) = omega(complement(G))
-        alpha = max_clique(n, h) if n else 0
-        out.append(str(n - alpha))
+        out.append(str(n - max_clique(n, h)))
     with open(os.path.join(out_dir, os.path.splitext(names[0])[0] + ".out"), "w") as f:
         f.write("\n".join(out))
 
