@@ -1,86 +1,95 @@
 """Exact minimum vertex cover for batches of small undirected graphs.
 
-For each graph the minimum vertex cover size is n - alpha(G), where alpha(G)
-is the maximum independent set size.  alpha(G) equals the maximum clique size
-of the complement graph, which is found by a bitmask branch-and-bound search
-with a greedy-colouring upper bound (Tomita-style MCQ) and degree relabelling.
+For a graph G with n vertices the minimum vertex cover size is n - alpha(G),
+where alpha(G) is the maximum independent set size.  alpha(G) is the maximum
+clique size of the complement graph H, found here by a bitmask branch-and-bound
+search (Tomita-style MCS): each search node covers its candidate set with a
+greedy colouring of H, which bounds how many more clique vertices can be added,
+and branches on the vertices of the last colour class.
 """
 import os
 
 
-def max_clique(n, adj):
-    """Maximum clique size of a graph on n <= 40 vertices given as bitmasks."""
-    # Relabel vertices by ascending degree so the colouring heuristic sees
-    # the densest vertices last.
-    order = sorted(range(n), key=adj.__getitem__)
-    pos = [0] * n
-    for i, v in enumerate(order):
-        pos[v] = i
-    newadj = [0] * n
-    for i, v in enumerate(order):
-        x = adj[v]
-        nm = 0
-        while x:
-            b = x & -x
-            nm |= 1 << pos[b.bit_length() - 1]
-            x ^= b
-        newadj[i] = nm
-    A = newadj
+def max_clique(n, H):
+    """Maximum clique size of H (n <= 40), adjacency given as bitmasks."""
+    if n == 0:
+        return 0
+
+    # Static relabelling: vertices of small degree in H get low bits.  For
+    # regular graphs (equal degrees) the order is the identity and the
+    # adjacency rows are used as they are.  High bits are coloured first.
+    order = sorted(range(n), key=lambda v: H[v].bit_count())
+    if order == list(range(n)):
+        A = H
+    else:
+        pos = [0] * n
+        for i, v in enumerate(order):
+            pos[v] = i
+        A = [0] * n
+        for i, v in enumerate(order):
+            x = H[v]
+            m = 0
+            while x:
+                b = x & -x
+                m |= 1 << pos[b.bit_length() - 1]
+                x ^= b
+            A[i] = m
     full = (1 << n) - 1
 
-    # The complement of an empty graph has no edges: a single vertex is a
-    # largest clique, i.e. the whole vertex set is independent.
-    if not any(A):
-        return 1 if n else 0
-
-    # Greedy initial clique: repeatedly take the candidate with the most
-    # neighbours still available, giving a tighter lower bound for pruning.
-    best = 0
+    # Greedy clique for an initial lower bound.
     P = full
+    best = 0
     while P:
-        bestv, bestc = -1, -1
         x = P
+        bv = -1
+        bd = -1
         while x:
-            bb = x & -x
-            u = bb.bit_length() - 1
-            c = (A[u] & P).bit_count()
-            if c > bestc:
-                bestc, bestv = c, u
-                if c == P.bit_count() - 1:
-                    break
-            x ^= bb
+            b = x & -x
+            u = b.bit_length() - 1
+            d = (A[u] & P).bit_count()
+            if d > bd:
+                bd = d
+                bv = u
+            x ^= b
         best += 1
-        P &= A[bestv]
+        P &= A[bv]
     if best == n:
         return best
 
     def expand(P, size):
         nonlocal best
-        # greedy colouring: order_[i] has colour col_[i], a valid upper bound
-        order_ = []
-        colors_ = []
-        c = 0
+        # Greedy colouring of H[P].  Every colour class is an independent set
+        # of H, so a clique uses at most one vertex from each class.
+        classes = []
         rem = P
         while rem:
-            c += 1
             avail = rem
+            cls = 0
             while avail:
-                b = avail & -avail
-                v = b.bit_length() - 1
-                order_.append(v)
-                colors_.append(c)
-                rem ^= b
-                avail &= ~(b | A[v])
-        for i in range(len(order_) - 1, -1, -1):
-            if size + colors_[i] <= best:
+                b = 1 << (avail.bit_length() - 1)
+                cls |= b
+                avail &= ~(b | A[b.bit_length() - 1])
+            classes.append(cls)
+            rem ^= cls
+        c = len(classes)
+        while c:
+            # Even picking one vertex from each remaining class cannot improve.
+            if size + c <= best:
                 return
-            v = order_[i]
-            P2 = P & A[v]
-            if P2:
-                expand(P2, size + 1)
-            elif size + 1 > best:
-                best = size + 1
-            P ^= 1 << v
+            c -= 1
+            cls = classes[c]
+            while cls:
+                b = 1 << (cls.bit_length() - 1)
+                cls ^= b
+                v = b.bit_length() - 1
+                newP = P & A[v]
+                P ^= b
+                if newP:
+                    expand(newP, size + 1)
+                elif size + 1 > best:
+                    best = size + 1
+                    if best == n:
+                        return
 
     expand(full, 0)
     return best
@@ -107,14 +116,13 @@ def main():
             v = int(next(it))
             g[u] |= 1 << v
             g[v] |= 1 << u
-        # A graph with no edge lines needs no vertex in its cover, and the
-        # bitmask adjacency already collapses repeated edges.
-        if not m:
+        if not any(g):
             out.append("0")
             continue
         full = (1 << n) - 1
+        # alpha(G) = omega(complement(G)); bitmask adjacency collapses
+        # repeated edges and reversed duplicates automatically.
         h = [full ^ (1 << v) ^ g[v] for v in range(n)]
-        # alpha(G) = omega(complement(G))
         out.append(str(n - max_clique(n, h)))
     with open(os.path.join(out_dir, os.path.splitext(names[0])[0] + ".out"), "w") as f:
         f.write("\n".join(out))
